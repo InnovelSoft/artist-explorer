@@ -1,3 +1,7 @@
 .DS_Store
 *.rdb
 *.pyc
+.venv/
+*.env
+.cache
+__pycache__/

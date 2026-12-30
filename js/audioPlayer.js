@@ -19,7 +19,10 @@
 
         audio.setAttribute('src', track_to_play.preview_url);
         audio.load();
-        audio.play();
+        audio.play().catch(function () {
+            // No preview for this track, or the browser wants a click first
+            currentPlayingSongId = null;
+        });
 
         currentPlayingSongId = track_to_play.id;
     }

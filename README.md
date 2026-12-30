@@ -11,21 +11,28 @@ The app pulls related artist information from Spotify Web APIs. Have a look at t
 
 Running Locally
 ===============
-**Not necessary but strongly suggested:** Create a [virtualenv] (http://docs.python-guide.org/en/latest/dev/virtualenvs/) or use an existing one before installing dependencies of this project.
+Requires Python 3 and a Spotify app ([dashboard](https://developer.spotify.com/dashboard)).
 
-
-Echo Nest API calls are proxied through a flask server. You need to start the server first.
+1. Copy `server/.env.example` to `server/.env` and fill in the app's client ID and secret.
+2. Put the same client ID in `js/oauth-config.js` and register `http://127.0.0.1:8000/callback.html` as a redirect URI in the dashboard (needed to log in).
+3. Start the API server:
 
 ```
 cd server
-pip install -r requirements.txt
-python server.py
+python -m venv .venv
+.venv/Scripts/python -m pip install -r requirements.txt
+.venv/Scripts/python server.py
 ```
 
-And you also need to serve the files at the root of the project. You can use SimpleHTTPServer module in python. To do that, change directyory to the project base and enter the following command:
+4. In another terminal, serve the site from the project root and open http://127.0.0.1:8000:
+
 ```
-python -m SimpleHTTPServer
+python -m http.server 8000 --bind 127.0.0.1
 ```
+
+On macOS and Linux use `.venv/bin/python`.
+
+Related artists and audio previews come from the [Deezer API](https://developers.deezer.com/api), because Spotify no longer offers them to newer apps. Browsing by genre still depends on a Spotify endpoint that is closed to those apps.
 
 App
 ===

@@ -280,3 +280,16 @@ div #see-the-code {
     outline:0;
 }
 
+
+
+/* The Spotify icon font is no longer served: plain characters instead */
+.spoticon-play-16:before,
+.spoticon-spotify-connect-16:before,
+.spoticon-plus-16:before,
+.spoticon-check-16:before {
+  font-family: "Segoe UI Symbol", "Apple Symbols", sans-serif;
+}
+.spoticon-play-16:before { content: "\25B6\FE0E"; }
+.spoticon-spotify-connect-16:before { content: "\266B"; }
+.spoticon-plus-16:before { content: "\FF0B"; }
+.spoticon-check-16:before { content: "\2713"; }

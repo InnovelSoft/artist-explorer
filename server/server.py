@@ -1,16 +1,21 @@
-from flask import Flask, jsonify, request
+from flask import Flask, abort, jsonify, redirect, request
 from functools import  wraps
 from flask_cors import CORS, cross_origin
-from werkzeug.contrib.cache import SimpleCache
-import pyen
+from cachelib import SimpleCache
+from dotenv import load_dotenv
 import uuid
 import time
 from functools import update_wrapper
 from flask import request, g
 import zlib
 import json
+from urllib.parse import urlencode
+import deezer
 import spotipy
 from spotipy.oauth2 import SpotifyClientCredentials
+
+# Reads SPOTIPY_CLIENT_ID and SPOTIPY_CLIENT_SECRET from server/.env
+load_dotenv()
 
 cache = SimpleCache(threshold=20000)
 
@@ -26,7 +31,19 @@ app.config['PROPAGATE_EXCEPTIONS'] = True
 cors = CORS(app)
 
 client_credentials_manager = SpotifyClientCredentials()
-sp = spotipy.Spotify(client_credentials_manager=client_credentials_manager)
+# No automatic retries: on a rate limit Spotify can ask to wait for hours
+sp = spotipy.Spotify(client_credentials_manager=client_credentials_manager,
+                     retries=0, status_retries=0, requests_timeout=10)
+
+
+@app.errorhandler(spotipy.SpotifyException)
+def spotify_error(error):
+    return jsonify(error=str(error)), error.http_status if error.http_status >= 400 else 502
+
+
+@app.errorhandler(deezer.DeezerError)
+def deezer_error(error):
+    return jsonify(error=str(error)), 502
 
 
 genres = {
@@ -73,14 +90,33 @@ def get_artists():
 
 @app.route('/spotify/artists/<artist_id>/related-artists')
 def get_related_artists(artist_id):
-    response = sp.artist_related_artists(artist_id)
-    return jsonify(response)
+    limit = min(max(request.args.get('limit', 20, type=int), 1), 20)
+    exclude = [i for i in request.args.get('exclude', '').split(',') if i]
+    name = sp.artist(artist_id)['name']
+    artists = deezer.related_artists(sp, name, limit, [artist_id] + exclude, cache)
+    return jsonify(artists=artists)
 
 @app.route('/spotify/artists/<artist_id>/top-tracks')
 def get_top_tracks(artist_id):
     country = request.args.get('country')
     response = sp.artist_top_tracks(artist_id, country)
+    for track in response['tracks']:
+        if not track.get('preview_url'):
+            track['preview_url'] = request.host_url + 'preview?' + urlencode({
+                'isrc': track.get('external_ids', {}).get('isrc', ''),
+                'artist': track['artists'][0]['name'],
+                'title': track['name'],
+            })
     return jsonify(response)
+
+
+@app.route('/preview')
+def preview():
+    args = request.args
+    url = deezer.preview_url(args.get('isrc'), args.get('artist'), args.get('title'))
+    if not url:
+        abort(404)
+    return redirect(url)
 
 
 @app.route('/spotify/search')
@@ -94,4 +130,4 @@ def search():
 
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=10000)
+    app.run(host='127.0.0.1', port=10000)

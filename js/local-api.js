@@ -1,9 +1,13 @@
 var localProxyApi = function (serverBasePath) {
 
-  var getArtistRelatedArtists = function(artistId) {
+  var getArtistRelatedArtists = function(artistId, limit, excludeList) {
     var url = serverBasePath + '/spotify/artists/' + artistId + '/related-artists';
     return $.ajax({
-        url: url
+        url: url,
+        data: {
+            limit: limit,
+            exclude: excludeList.join(',')
+        }
     })
   };
 

@@ -12,7 +12,7 @@
     var userCountry = "US";
 
     //replace with configured servers uri
-    var serverBasePath = "http://localhost:10000";
+    var serverBasePath = "http://127.0.0.1:10000";
 
     var localApi = new localProxyApi(serverBasePath);
     var spotifyWebApi = new SpotifyWebApi()
@@ -88,7 +88,7 @@
             var search = document.getElementById('artist-search');
             currentApi.searchArtists(
                 search.value.trim(),
-                userCountry
+                {'limit': 10, market: userCountry}
                 ).then(function (data) {
                 if (data.artists && data.artists.items.length) {
                     initRootWithArtist(data.artists.items[0]);
@@ -188,8 +188,8 @@
             self.userId = ko.observable(localStorage.getItem('ae_userid',''));
             self.displayName = ko.observable(localStorage.getItem('ae_display_name',''));
             self.userImage = ko.observable(localStorage.getItem('ae_user_image',''));
-            spotifyWebApi.setAccessToken(localStorage.getItem('ae_token',''));
-            checkArtistExplorerPlaylistExists(self.userId(), 0, 50);
+            PlaylistApi.setAccessToken(localAccessToken);
+            checkArtistExplorerPlaylistExists(0, 50).catch(console.error);
         } else {
             self.isLoggedIn = ko.observable(false);
             self.userId = ko.observable();
@@ -255,25 +255,19 @@
     }
 
     function createPlaylistAndAddTracks(track) {
-        return new Promise(function (resolve, reject) {
-            if (!artistExplorerPlaylistExists) {
-                createArtistExplorerPlaylist().then(function() {
-                    var uris = [];
-                    uris.push("spotify:track:" + track.id);
-                    spotifyWebApi.addTracksToPlaylist(artistInfoModel.userId(), artistExplorerPlaylistId, uris, {}, function(err, d) {
-                    });
-                });
-            } else {
-                var uris = [];
-                uris.push("spotify:track:" + track.id);
-                spotifyWebApi.addTracksToPlaylist(artistInfoModel.userId(), artistExplorerPlaylistId, uris, {}, function(err, d) {
-
-                });
-            }
+        var ready = artistExplorerPlaylistExists ? Promise.resolve() : createArtistExplorerPlaylist();
+        return ready.then(function () {
+            return PlaylistApi.addTracks(artistExplorerPlaylistId, [track.id]);
+        }).then(function () {
             savedTracks.push(track.id);
             track.isSaved(true);
-            resolve();
-        });
+        }).catch(showPlaylistError);
+    }
+
+    function showPlaylistError(error) {
+        console.error(error);
+        artistInfoModel.errorMessage("Spotify could not save the playlist. Please try again.");
+        $('#error-modal').modal('show');
     }
 
     function _playTrack(track) {
@@ -294,7 +288,9 @@
         drawChart(artist.popularity);
 
         currentApi.getArtistTopTracks(artist.id, userCountry).then(function (data) {
-            Player.playForTrack(data.tracks[0]);
+            if (data.tracks.length) {
+                Player.playForTrack(data.tracks[0]);
+            }
             artistInfoModel.topTracks([]);
             data.tracks.forEach(function (track, i) {
                 artistInfoModel.topTracks.push({
@@ -313,18 +309,15 @@
 
     function getRelated(artistId, excludeList) {
         return new Promise(function (resolve, reject) {
-            return currentApi.getArtistRelatedArtists(artistId).then(function (data) {
+            var exclude = repeatArtists ? [] : excludeList;
+            return currentApi.getArtistRelatedArtists(artistId, numberOfArtistsToShow, exclude).then(function (data) {
 
                 data.artists.sort(function (a, b) {
                     return b.popularity - a.popularity;
                 });
-                if (!repeatArtists) {
-                    data.artists = data.artists.filter(function (artist) {
-                        return excludeList.indexOf(artist.id) === -1;
-                    });
-                }
-
-                resolve(data.artists.slice(0, numberOfArtistsToShow));
+                resolve(data.artists);
+            }, function (err) {
+                reject(new Error('Related artists failed: ' + err.status));
             });
         });
     }
@@ -473,7 +466,21 @@
             });
     });
 
+    var chartsReady = new Promise(function (resolve) {
+        google.charts.load('current', {packages: ['gauge']});
+        google.charts.setOnLoadCallback(resolve);
+    });
+
     function drawChart(popularity) {
+        // Spotify no longer sends popularity to every app
+        var hasPopularity = typeof popularity === 'number';
+        $('#chart_div').toggle(hasPopularity);
+        if (hasPopularity) {
+            chartsReady.then(function () { renderChart(popularity); });
+        }
+    }
+
+    function renderChart(popularity) {
         var popData = google.visualization.arrayToDataTable([
              ['Popularity', popularity],
         ], true);
@@ -513,11 +520,6 @@
         return localStorage.getItem('ae_token', '');
     }
 
-    var errorBoxModel = function() {
-        var self = this;
-        self.errorMessage = ko.observable();
-    }
-
     function login() {
         return new Promise(function (resolve, reject) {
             OAuthManager.obtainToken({
@@ -551,43 +553,40 @@
         return new Promise(function (resolve, reject) {
             artistInfoModel.isLoggedIn(true);
             spotifyWebApi.setAccessToken(accessToken);
+            PlaylistApi.setAccessToken(accessToken);
             localStorage.setItem('ae_token', accessToken);
             localStorage.setItem('ae_expires', (new Date()).getTime() + 3600 * 1000); // 1 hour
             spotifyWebApi.getMe().then(function(data){
                 artistInfoModel.userId(data.id);
-                artistInfoModel.displayName(getDisplayName(data.display_name));
-                artistInfoModel.userImage(data.images[0].url);
+                var displayName = data.display_name || data.id;
+                var image = data.images && data.images.length ? data.images[0].url : 'img/spotify.jpeg';
+                artistInfoModel.displayName(getDisplayName(displayName));
+                artistInfoModel.userImage(image);
                 localStorage.setItem('ae_userid', data.id);
-                localStorage.setItem('ae_display_name', data.display_name);
-                localStorage.setItem('ae_user_image', data.images[0].url);
-                currentApi = spotifyWebApi;
-                resolve(checkArtistExplorerPlaylistExists(artistInfoModel.userId(), 0, 50));
-            });
+                localStorage.setItem('ae_display_name', displayName);
+                localStorage.setItem('ae_user_image', image);
+                resolve(checkArtistExplorerPlaylistExists(0, 50));
+            }, reject);
 
         });
     }
 
     function createPlaylistFromTrackIds(trackIds) {
-        spotifyWebApi.createPlaylist(artistInfoModel.userId(), {
-                'name': $('#text-playlist-name').val(),
-                'public': true
-        },
-        function(error, playlist) {
-            var uris = [];
-            trackIds.forEach(function(trackId) {
-                uris.push("spotify:track:" + trackId);
-            });
-            spotifyWebApi.addTracksToPlaylist(artistInfoModel.userId(), playlist.id, uris, {}, function(err, d) {
-                $('#text-playlist-name').val("");
-                $('#createPlaylistModal').modal('hide');
-                $('#playlistCreatedModal').modal('show');
-            });
+        PlaylistApi.create($('#text-playlist-name').val()).then(function (playlist) {
+            return PlaylistApi.addTracks(playlist.id, trackIds);
+        }).then(function () {
+            $('#text-playlist-name').val("");
+            $('#createPlaylistModal').modal('hide');
+            $('#playlistCreatedModal').modal('show');
+        }).catch(function (error) {
+            $('#createPlaylistModal').modal('hide');
+            showPlaylistError(error);
         });
     }
 
     function createPlaylistModal() {
         if (!artistInfoModel.isLoggedIn()) {
-            errorBoxModel.errorMessage("Please log in first");
+            artistInfoModel.errorMessage("Please log in first");
             $('#error-modal').modal('show');
         } else {
             $('#createPlaylistModal').modal('show');
@@ -596,58 +595,28 @@
     }
 
     function createArtistExplorerPlaylist() {
-        return new Promise(function (resolve, reject) {
-            spotifyWebApi.createPlaylist(artistInfoModel.userId(), {
-                'name': artistExplorerPlaylistName,
-                'public': true
-            },
-            function(error, playlist) {
-                artistExplorerPlaylistName = playlist.name;
-                artistExplorerPlaylistId = playlist.id;
-                artistExplorerPlaylistExists = true;
-                resolve(playlist);
-            });
-
+        return PlaylistApi.create(artistExplorerPlaylistName).then(function (playlist) {
+            artistExplorerPlaylistId = playlist.id;
+            artistExplorerPlaylistExists = true;
         });
-
     }
 
     //todo: not only get the first page, but get all tracks
-    function getAllTracksInArtistExplorerPlaylist(playlistId) {
-        return new Promise(function(resolve, reject) {
-            spotifyWebApi.getPlaylist(artistInfoModel.userId(), playlistId)
-                .then(function(playlist) {
-                    playlist.tracks.items.forEach(function(item) {
-                        savedTracks.push(item.track.id);
-                    });
-                    resolve();
-                }, function(err) {
-                    console.error(err);
+    function checkArtistExplorerPlaylistExists(offset, limit) {
+        return PlaylistApi.list(offset, limit).then(function (result) {
+            var match = result.items.filter(function (playlist) {
+                return playlist && playlist.name === artistExplorerPlaylistName;
+            })[0];
+            if (match) {
+                artistExplorerPlaylistExists = true;
+                artistExplorerPlaylistId = match.id;
+                return PlaylistApi.getTrackIds(match.id).then(function (ids) {
+                    savedTracks = savedTracks.concat(ids);
                 });
-        });
-    }
-
-    function checkArtistExplorerPlaylistExists(userId, offset, limit) {
-        return new Promise(function (resolve, reject) {
-            spotifyWebApi.getUserPlaylists(userId, {
-                'offset': offset,
-                'limit': limit
-            },
-            function(error, result) {
-                result.items.forEach(function(playlist) {
-                    if (playlist.name === artistExplorerPlaylistName) {
-                        artistExplorerPlaylistExists = true;
-                        artistExplorerPlaylistId = playlist.id;
-                        resolve(getAllTracksInArtistExplorerPlaylist(artistExplorerPlaylistId));
-                    }
-                });
-                if (!artistExplorerPlaylistExists && result.next != null) {
-                    checkArtistExplorerPlaylistExists(userId, limit + offset, limit);
-                } else {
-                    resolve();
-                }
-            });
-
+            }
+            if (result.next) {
+                return checkArtistExplorerPlaylistExists(offset + limit, limit);
+            }
         });
     }
 
@@ -680,7 +649,7 @@
                 numOfItems = getTrackLength(trackIds.length);
             } catch(err) {
                 $('#createPlaylistModal').modal('hide');
-                errorBoxModel.errorMessage("Not enough tracks to create playlists");
+                artistInfoModel.errorMessage("Not enough tracks to create playlists");
                 $('#error-modal').modal('show');
                 return;
             }
@@ -710,7 +679,6 @@
         artistExplorerPlaylistExists = false;
         localStorage.clear();
         savedTracks = [];
-        currentApi = localApi;
     }
 
 
